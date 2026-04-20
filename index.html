@@ -1,0 +1,1432 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>월별 소비 대시보드</title>
+<meta name="description" content="매월 소비 계획부터 리뷰까지, 한 곳에서 관리하는 가계부 대시보드">
+<script src="https://cdn.tailwindcss.com"></script>
+<script crossorigin src="https://unpkg.com/react@18.2.0/umd/react.development.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+<script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.24.0/babel.min.js"></script>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", sans-serif; }
+  @keyframes pulse-ring { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+  .animate-pulse-ring { animation: pulse-ring 2s ease-in-out infinite; }
+  @keyframes fade-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+  .animate-fade-in { animation: fade-in 0.4s ease-out; }
+  #loading { text-align: center; padding: 4rem 1rem; color: #6b7280; }
+  #error-box { max-width: 600px; margin: 2rem auto; padding: 1rem; background: #fef2f2; border: 1px solid #fecaca; border-radius: 0.5rem; color: #991b1b; font-family: monospace; font-size: 0.875rem; white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body class="bg-gray-50">
+<div id="root">
+  <div id="loading">
+    <div style="font-size: 1.2rem; margin-bottom: 0.5rem;">📊 로딩 중...</div>
+    <div style="font-size: 0.875rem; color: #9ca3af;">인터넷 연결이 필요합니다</div>
+  </div>
+</div>
+
+<script>
+  window.addEventListener('error', function(e) {
+    var root = document.getElementById('root');
+    if (root && root.querySelector('#loading')) {
+      root.innerHTML = '<div id="error-box"><strong>⚠️ 오류</strong>\n\n' + (e.message || '알 수 없는 오류') + '\n\n새로고침 해주세요.</div>';
+    }
+  });
+  setTimeout(function() {
+    var root = document.getElementById('root');
+    if (!root.querySelector('#loading')) return;
+    if (typeof React === 'undefined' || typeof Recharts === 'undefined' || typeof Babel === 'undefined') {
+      root.innerHTML = '<div id="error-box"><strong>⚠️ 라이브러리 로드 실패</strong>\n\n인터넷 연결을 확인하고 새로고침 해주세요.</div>';
+    }
+  }, 5000);
+</script>
+
+<script type="text/babel" data-type="module">
+try {
+  const { useState, useMemo, useEffect } = React;
+  const {
+    BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+    LineChart, Line, Legend, PieChart, Pie, Cell
+  } = Recharts;
+
+  // ====== 아이콘 ======
+  const Icon = ({ path, className }) => (
+    <svg className={className || "w-4 h-4"} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{path}</svg>
+  );
+  const AlertTriangle = (p) => <Icon {...p} path={<g><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></g>}/>;
+  const TrendingUp = (p) => <Icon {...p} path={<g><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></g>}/>;
+  const TrendingDown = (p) => <Icon {...p} path={<g><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/></g>}/>;
+  const Wallet = (p) => <Icon {...p} path={<g><path d="M20 12V8H6a2 2 0 0 1-2-2c0-1.1.9-2 2-2h12v4"/><path d="M4 6v12c0 1.1.9 2 2 2h14v-4"/><path d="M18 12a2 2 0 0 0-2 2c0 1.1.9 2 2 2h4v-4h-4z"/></g>}/>;
+  const Target = (p) => <Icon {...p} path={<g><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></g>}/>;
+  const PiggyBank = (p) => <Icon {...p} path={<path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2h0V5z"/>}/>;
+  const CircleDollarSign = (p) => <Icon {...p} path={<g><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></g>}/>;
+  const Plus = (p) => <Icon {...p} path={<g><path d="M5 12h14"/><path d="M12 5v14"/></g>}/>;
+  const X = (p) => <Icon {...p} path={<g><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>}/>;
+  const Trash = (p) => <Icon {...p} path={<g><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></g>}/>;
+  const MessageSquare = (p) => <Icon {...p} path={<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>}/>;
+  const Check = (p) => <Icon {...p} path={<polyline points="20 6 9 17 4 12"/>}/>;
+  const CalendarIcon = (p) => <Icon {...p} path={<g><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></g>}/>;
+  const Copy = (p) => <Icon {...p} path={<g><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g>}/>;
+  const Download = (p) => <Icon {...p} path={<g><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></g>}/>;
+  const Upload = (p) => <Icon {...p} path={<g><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></g>}/>;
+  const Settings = (p) => <Icon {...p} path={<g><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></g>}/>;
+  const Sparkles = (p) => <Icon {...p} path={<g><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></g>}/>;
+  const FileText = (p) => <Icon {...p} path={<g><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></g>}/>;
+  const Edit = (p) => <Icon {...p} path={<g><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></g>}/>;
+
+  // ====== 기본 템플릿 ======
+  const DEFAULT_TEMPLATE = {
+    fixed: [
+      { name: '월세/주거', planned: 0 },
+      { name: '관리비/공과금', planned: 0 },
+      { name: '통신비', planned: 0 },
+      { name: '보험', planned: 0 },
+      { name: '구독료', planned: 0 },
+    ],
+    variable: [
+      { name: '식비', planned: 0 },
+      { name: '카페/간식', planned: 0 },
+      { name: '교통비', planned: 0 },
+      { name: '쇼핑', planned: 0 },
+      { name: '건강/의료', planned: 0 },
+      { name: '문화/여가', planned: 0 },
+      { name: '경조사', planned: 0 },
+      { name: '여행', planned: 0 },
+      { name: '생필품', planned: 0 },
+      { name: '미용', planned: 0 },
+    ],
+    savings: [
+      { name: '적금', planned: 0 },
+      { name: '비상금', planned: 0 },
+      { name: '연금저축', planned: 0 },
+      { name: '주식/ETF', planned: 0 },
+    ],
+  };
+
+  // ====== 유틸 ======
+  const sum = (arr) => arr.reduce((a, b) => a + (b || 0), 0);
+  const fmtWon = (v) => `${(v || 0).toFixed(1)}만`;
+  const fmtPct = (v) => `${(v || 0).toFixed(0)}%`;
+
+  const getCurrentMonth = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+
+  const getStatus = (actual, planned) => {
+    if (planned === 0) return actual > 0 ? 'over' : 'none';
+    const ratio = actual / planned;
+    if (ratio > 1) return 'over';
+    if (ratio > 0.8) return 'warning';
+    return 'ok';
+  };
+
+  const getSavingsStatus = (actual, planned) => {
+    if (planned === 0) return 'none';
+    const ratio = actual / planned;
+    if (ratio >= 1) return 'achieved';
+    if (ratio >= 0.8) return 'close';
+    return 'under';
+  };
+
+  const statusColor = { over: 'bg-red-500', warning: 'bg-amber-500', ok: 'bg-emerald-500', none: 'bg-gray-300' };
+  const statusText = { over: 'text-red-600', warning: 'text-amber-600', ok: 'text-emerald-600', none: 'text-gray-500' };
+  const savingsColor = { achieved: 'bg-emerald-500', close: 'bg-amber-500', under: 'bg-red-500', none: 'bg-gray-300' };
+  const savingsText = { achieved: 'text-emerald-600', close: 'text-amber-600', under: 'text-red-600', none: 'text-gray-500' };
+
+  const STORAGE_KEY = 'budget-dashboard-public-v1';
+
+  // ====== 온보딩 컴포넌트 ======
+  function Onboarding({ onComplete }) {
+    const [step, setStep] = useState(0);
+    const [mode, setMode] = useState(null); // 'template' or 'scratch'
+    const [template, setTemplate] = useState(() => JSON.parse(JSON.stringify(DEFAULT_TEMPLATE)));
+    const [newItemName, setNewItemName] = useState({ fixed: '', variable: '', savings: '' });
+
+    const addItem = (group) => {
+      const name = newItemName[group].trim();
+      if (!name) return;
+      setTemplate(prev => ({ ...prev, [group]: [...prev[group], { name, planned: 0 }] }));
+      setNewItemName(prev => ({ ...prev, [group]: '' }));
+    };
+
+    const removeItem = (group, idx) => {
+      setTemplate(prev => ({ ...prev, [group]: prev[group].filter((_, i) => i !== idx) }));
+    };
+
+    const updatePlanned = (group, idx, value) => {
+      const num = parseFloat(value) || 0;
+      setTemplate(prev => ({
+        ...prev,
+        [group]: prev[group].map((item, i) => i === idx ? { ...item, planned: num } : item),
+      }));
+    };
+
+    const updateName = (group, idx, newName) => {
+      setTemplate(prev => ({
+        ...prev,
+        [group]: prev[group].map((item, i) => i === idx ? { ...item, name: newName } : item),
+      }));
+    };
+
+    const handleFinish = () => {
+      const currentMonth = getCurrentMonth();
+      const data = {
+        [currentMonth]: {
+          fixed: template.fixed.map(i => ({ ...i, actual: 0 })),
+          variable: template.variable.map(i => ({ ...i, actual: 0 })),
+          savings: template.savings.map(i => ({ ...i, actual: 0 })),
+          reasons: {},
+        },
+      };
+      onComplete({ data, events: {}, currentMonth });
+    };
+
+    // Step 0: 환영 화면
+    if (step === 0) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-blue-50 to-emerald-50">
+          <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-8 animate-fade-in">
+            <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mb-6 mx-auto">
+              <Wallet className="w-8 h-8 text-white" />
+            </div>
+            <h1 className="text-2xl font-bold text-center mb-2">월별 소비 대시보드</h1>
+            <p className="text-center text-gray-600 mb-6">
+              매월 소비 계획부터 리뷰까지<br/>한 곳에서 관리하는 가계부
+            </p>
+
+            <div className="space-y-3 mb-8">
+              <div className="flex items-start gap-3 p-3 bg-blue-50 rounded-lg">
+                <Target className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                <div>
+                  <div className="font-medium text-sm">월초 계획 수립</div>
+                  <div className="text-xs text-gray-600 mt-0.5">카테고리별 예산과 이벤트를 미리 등록</div>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 p-3 bg-amber-50 rounded-lg">
+                <AlertTriangle className="w-5 h-5 text-amber-600 mt-0.5 flex-shrink-0" />
+                <div>
+                  <div className="font-medium text-sm">초과 소비 경고</div>
+                  <div className="text-xs text-gray-600 mt-0.5">예산 초과 시 자동 알림 + 사유 기록</div>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 p-3 bg-emerald-50 rounded-lg">
+                <PiggyBank className="w-5 h-5 text-emerald-600 mt-0.5 flex-shrink-0" />
+                <div>
+                  <div className="font-medium text-sm">저축 달성률 추적</div>
+                  <div className="text-xs text-gray-600 mt-0.5">목표 대비 저축/투자 진행 상황 확인</div>
+                </div>
+              </div>
+            </div>
+
+            <button onClick={() => setStep(1)}
+              className="w-full py-3 bg-blue-600 text-white rounded-xl font-semibold hover:bg-blue-700 transition">
+              시작하기 →
+            </button>
+            <p className="text-xs text-gray-400 text-center mt-4">
+              💾 모든 데이터는 이 기기에만 저장됩니다
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    // Step 1: 모드 선택
+    if (step === 1) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-blue-50 to-emerald-50">
+          <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-8 animate-fade-in">
+            <button onClick={() => setStep(0)} className="text-sm text-gray-500 hover:text-gray-700 mb-4">← 뒤로</button>
+            <h2 className="text-xl font-bold mb-2">어떻게 시작할까요?</h2>
+            <p className="text-sm text-gray-600 mb-6">나중에 언제든 카테고리를 수정할 수 있어요</p>
+
+            <div className="space-y-3">
+              <button onClick={() => { setMode('template'); setStep(2); }}
+                className="w-full p-5 border-2 border-gray-200 rounded-xl text-left hover:border-blue-500 hover:bg-blue-50 transition group">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0 group-hover:bg-blue-200">
+                    <Sparkles className="w-5 h-5 text-blue-600" />
+                  </div>
+                  <div className="flex-1">
+                    <div className="font-semibold mb-1">추천 템플릿으로 시작</div>
+                    <div className="text-xs text-gray-600">
+                      일반적인 카테고리(식비, 교통비, 쇼핑 등)가 미리 설정되어 있어요.<br/>
+                      필요에 따라 수정할 수 있습니다.
+                    </div>
+                  </div>
+                </div>
+              </button>
+
+              <button onClick={() => {
+                  setTemplate({ fixed: [], variable: [], savings: [] });
+                  setMode('scratch');
+                  setStep(2);
+                }}
+                className="w-full p-5 border-2 border-gray-200 rounded-xl text-left hover:border-blue-500 hover:bg-blue-50 transition group">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0 group-hover:bg-gray-200">
+                    <Edit className="w-5 h-5 text-gray-600" />
+                  </div>
+                  <div className="flex-1">
+                    <div className="font-semibold mb-1">처음부터 직접 설정</div>
+                    <div className="text-xs text-gray-600">
+                      빈 상태에서 시작해서 필요한 카테고리만<br/>
+                      직접 추가합니다.
+                    </div>
+                  </div>
+                </div>
+              </button>
+
+              <button onClick={() => {
+                  // 백업 파일 복원
+                  const input = document.createElement('input');
+                  input.type = 'file';
+                  input.accept = '.json';
+                  input.onchange = (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                      try {
+                        const parsed = JSON.parse(ev.target.result);
+                        if (parsed.data) {
+                          onComplete({
+                            data: parsed.data,
+                            events: parsed.events || {},
+                            currentMonth: Object.keys(parsed.data).sort().pop() || getCurrentMonth(),
+                          });
+                        } else {
+                          alert('올바른 백업 파일이 아닙니다');
+                        }
+                      } catch { alert('파일을 읽을 수 없습니다'); }
+                    };
+                    reader.readAsText(file);
+                  };
+                  input.click();
+                }}
+                className="w-full p-5 border-2 border-dashed border-gray-300 rounded-xl text-left hover:border-blue-500 hover:bg-blue-50 transition group">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0 group-hover:bg-gray-200">
+                    <Upload className="w-5 h-5 text-gray-600" />
+                  </div>
+                  <div className="flex-1">
+                    <div className="font-semibold mb-1">기존 백업 파일 복원</div>
+                    <div className="text-xs text-gray-600">
+                      이전에 받아둔 JSON 백업 파일이 있다면 불러옵니다
+                    </div>
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Step 2: 카테고리 설정
+    const totalPlanned = sum([
+      ...template.fixed.map(i => i.planned),
+      ...template.variable.map(i => i.planned),
+      ...template.savings.map(i => i.planned),
+    ]);
+
+    return (
+      <div className="min-h-screen p-4 bg-gradient-to-br from-blue-50 to-emerald-50 overflow-y-auto">
+        <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full mx-auto my-4 animate-fade-in">
+          <div className="p-6 border-b border-gray-200 sticky top-0 bg-white z-10 rounded-t-2xl">
+            <button onClick={() => setStep(1)} className="text-sm text-gray-500 hover:text-gray-700 mb-3">← 뒤로</button>
+            <h2 className="text-xl font-bold mb-1">카테고리와 예산 설정</h2>
+            <p className="text-sm text-gray-600">
+              {mode === 'template' ? '필요한 항목을 남기고 이번 달 예산을 입력하세요' : '카테고리를 추가하고 예산을 입력하세요'}
+            </p>
+            <div className="mt-3 flex items-center justify-between text-sm">
+              <span className="text-gray-500">총 예산</span>
+              <span className="font-bold text-lg">{fmtWon(totalPlanned)}</span>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-6">
+            {[
+              { key: 'fixed', label: '🏠 고정비', desc: '매월 고정적으로 나가는 지출', placeholder: '예: 월세, 보험' },
+              { key: 'variable', label: '💳 변동비', desc: '상황에 따라 달라지는 지출', placeholder: '예: 식비, 쇼핑' },
+              { key: 'savings', label: '💰 저축/투자', desc: '모으거나 불리는 자산 (많이 할수록 좋아요)', placeholder: '예: 적금, 주식' },
+            ].map(group => (
+              <div key={group.key}>
+                <div className="mb-2">
+                  <div className="font-semibold text-sm">{group.label}</div>
+                  <div className="text-xs text-gray-500">{group.desc}</div>
+                </div>
+                <div className="space-y-2">
+                  {template[group.key].map((item, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input type="text" value={item.name}
+                        onChange={(e) => updateName(group.key, idx, e.target.value)}
+                        className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm" />
+                      <div className="relative">
+                        <input type="number" step="0.1" value={item.planned || ''}
+                          onChange={(e) => updatePlanned(group.key, idx, e.target.value)}
+                          placeholder="0"
+                          className="w-24 pl-3 pr-8 py-2 border border-gray-300 rounded-lg text-sm text-right" />
+                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-400">만</span>
+                      </div>
+                      <button onClick={() => removeItem(group.key, idx)}
+                        className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg">
+                        <Trash className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <input type="text" value={newItemName[group.key]}
+                      onChange={(e) => setNewItemName(prev => ({ ...prev, [group.key]: e.target.value }))}
+                      onKeyDown={(e) => e.key === 'Enter' && addItem(group.key)}
+                      placeholder={group.placeholder}
+                      className="flex-1 px-3 py-2 border border-dashed border-gray-300 rounded-lg text-sm" />
+                    <button onClick={() => addItem(group.key)}
+                      disabled={!newItemName[group.key].trim()}
+                      className="px-3 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-200 disabled:opacity-50 flex items-center gap-1">
+                      <Plus className="w-4 h-4" /> 추가
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="p-6 border-t border-gray-200 bg-gray-50 rounded-b-2xl sticky bottom-0 flex gap-2">
+            <button onClick={() => setStep(1)}
+              className="px-4 py-3 text-gray-700 rounded-xl font-medium hover:bg-gray-100">
+              이전
+            </button>
+            <button onClick={handleFinish}
+              disabled={template.fixed.length + template.variable.length + template.savings.length === 0}
+              className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-semibold hover:bg-blue-700 disabled:bg-gray-300 transition">
+              완료하고 시작하기 →
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ====== 카테고리 관리 모달 ======
+  function CategoryManager({ monthData, currentMonth, onClose, onSave }) {
+    const [template, setTemplate] = useState(() => ({
+      fixed: monthData.fixed.map(i => ({ name: i.name, planned: i.planned, actual: i.actual })),
+      variable: monthData.variable.map(i => ({ name: i.name, planned: i.planned, actual: i.actual })),
+      savings: monthData.savings.map(i => ({ name: i.name, planned: i.planned, actual: i.actual })),
+    }));
+    const [newItemName, setNewItemName] = useState({ fixed: '', variable: '', savings: '' });
+
+    const addItem = (group) => {
+      const name = newItemName[group].trim();
+      if (!name) return;
+      if (template[group].some(i => i.name === name)) {
+        alert('이미 존재하는 카테고리입니다');
+        return;
+      }
+      setTemplate(prev => ({ ...prev, [group]: [...prev[group], { name, planned: 0, actual: 0 }] }));
+      setNewItemName(prev => ({ ...prev, [group]: '' }));
+    };
+
+    const removeItem = (group, idx) => {
+      if (!confirm('이 카테고리를 삭제할까요? 이번 달 입력된 데이터도 함께 사라집니다.')) return;
+      setTemplate(prev => ({ ...prev, [group]: prev[group].filter((_, i) => i !== idx) }));
+    };
+
+    const updateName = (group, idx, newName) => {
+      setTemplate(prev => ({
+        ...prev,
+        [group]: prev[group].map((item, i) => i === idx ? { ...item, name: newName } : item),
+      }));
+    };
+
+    return (
+      <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
+        <div className="bg-white rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+          <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+            <div>
+              <h3 className="font-semibold">카테고리 관리</h3>
+              <p className="text-xs text-gray-500 mt-0.5">{currentMonth} 카테고리 구성을 수정합니다</p>
+            </div>
+            <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="p-4 overflow-y-auto flex-1 space-y-4">
+            {[
+              { key: 'fixed', label: '🏠 고정비' },
+              { key: 'variable', label: '💳 변동비' },
+              { key: 'savings', label: '💰 저축/투자' },
+            ].map(group => (
+              <div key={group.key}>
+                <div className="font-semibold text-sm mb-2">{group.label}</div>
+                <div className="space-y-1.5">
+                  {template[group.key].map((item, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input type="text" value={item.name}
+                        onChange={(e) => updateName(group.key, idx, e.target.value)}
+                        className="flex-1 px-3 py-1.5 border border-gray-300 rounded-lg text-sm" />
+                      <button onClick={() => removeItem(group.key, idx)}
+                        className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg">
+                        <Trash className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-2">
+                    <input type="text" value={newItemName[group.key]}
+                      onChange={(e) => setNewItemName(prev => ({ ...prev, [group.key]: e.target.value }))}
+                      onKeyDown={(e) => e.key === 'Enter' && addItem(group.key)}
+                      placeholder="새 카테고리 이름"
+                      className="flex-1 px-3 py-1.5 border border-dashed border-gray-300 rounded-lg text-sm" />
+                    <button onClick={() => addItem(group.key)}
+                      disabled={!newItemName[group.key].trim()}
+                      className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-200 disabled:opacity-50 flex items-center gap-1">
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="p-4 border-t border-gray-200 bg-gray-50 flex gap-2 justify-end rounded-b-xl">
+            <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">취소</button>
+            <button onClick={() => onSave(template)} className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium">저장</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ====== 메인 대시보드 ======
+  function Dashboard({ initialState, onReset }) {
+    const [currentMonth, setCurrentMonth] = useState(initialState.currentMonth);
+    const [activeTab, setActiveTab] = useState('overview');
+    const [data, setData] = useState(initialState.data);
+    const [events, setEvents] = useState(initialState.events);
+    const [reasonModal, setReasonModal] = useState(null);
+    const [reasonText, setReasonText] = useState('');
+    const [editingCell, setEditingCell] = useState(null);
+    const [editValue, setEditValue] = useState('');
+    const [newEvent, setNewEvent] = useState({ type: '경조사', title: '', amount: '' });
+    const [newMonth, setNewMonth] = useState('');
+    const [showAddMonth, setShowAddMonth] = useState(false);
+    const [showCategoryManager, setShowCategoryManager] = useState(false);
+    const [showSettings, setShowSettings] = useState(false);
+    const [savedFlash, setSavedFlash] = useState(false);
+
+    useEffect(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ data, events, currentMonth, onboarded: true }));
+        setSavedFlash(true);
+        const t = setTimeout(() => setSavedFlash(false), 1000);
+        return () => clearTimeout(t);
+      } catch (e) { console.error(e); }
+    }, [data, events, currentMonth]);
+
+    const monthData = data[currentMonth] || { fixed: [], variable: [], savings: [], reasons: {} };
+    const monthEvents = events[currentMonth] || [];
+
+    const totals = useMemo(() => {
+      const fixedP = sum(monthData.fixed.map(i => i.planned));
+      const fixedA = sum(monthData.fixed.map(i => i.actual));
+      const varP = sum(monthData.variable.map(i => i.planned));
+      const varA = sum(monthData.variable.map(i => i.actual));
+      const savP = sum(monthData.savings.map(i => i.planned));
+      const savA = sum(monthData.savings.map(i => i.actual));
+      const spendP = fixedP + varP;
+      const spendA = fixedA + varA;
+      return { fixedP, fixedA, varP, varA, savP, savA, spendP, spendA };
+    }, [monthData]);
+
+    const overCategories = useMemo(() => {
+      const all = [
+        ...monthData.fixed.map(i => ({ ...i, group: '고정비' })),
+        ...monthData.variable.map(i => ({ ...i, group: '변동비' })),
+      ];
+      return all
+        .filter(i => i.actual > i.planned && (i.actual - i.planned) >= 1)
+        .map(i => ({
+          ...i,
+          overAmount: i.actual - i.planned,
+          overPct: i.planned > 0 ? ((i.actual - i.planned) / i.planned * 100) : 100,
+          hasReason: !!monthData.reasons[i.name],
+        }))
+        .sort((a, b) => b.overAmount - a.overAmount);
+    }, [monthData]);
+
+    const underSavings = useMemo(() => {
+      return monthData.savings
+        .filter(i => i.planned > 0 && i.actual < i.planned && (i.planned - i.actual) >= 1)
+        .map(i => ({
+          ...i,
+          group: '저축/투자',
+          underAmount: i.planned - i.actual,
+          achievedPct: i.planned > 0 ? (i.actual / i.planned * 100) : 0,
+          hasReason: !!monthData.reasons[i.name],
+        }))
+        .sort((a, b) => b.underAmount - a.underAmount);
+    }, [monthData]);
+
+    const prevMonth = useMemo(() => {
+      const parts = currentMonth.split('-').map(Number);
+      const y = parts[0], m = parts[1];
+      const pm = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+      return data[pm];
+    }, [currentMonth, data]);
+
+    const prevTotalActual = prevMonth ? sum([
+      ...prevMonth.fixed.map(i => i.actual),
+      ...prevMonth.variable.map(i => i.actual),
+    ]) : 0;
+
+    const totalChangePct = prevTotalActual > 0 ? ((totals.spendA - prevTotalActual) / prevTotalActual * 100) : 0;
+
+    const updateActual = (group, name, value) => {
+      const numValue = parseFloat(value) || 0;
+      setData(prev => ({
+        ...prev,
+        [currentMonth]: {
+          ...prev[currentMonth],
+          [group]: prev[currentMonth][group].map(i => i.name === name ? { ...i, actual: numValue } : i),
+        },
+      }));
+    };
+
+    const updatePlanned = (group, name, value) => {
+      const numValue = parseFloat(value) || 0;
+      setData(prev => ({
+        ...prev,
+        [currentMonth]: {
+          ...prev[currentMonth],
+          [group]: prev[currentMonth][group].map(i => i.name === name ? { ...i, planned: numValue } : i),
+        },
+      }));
+    };
+
+    const saveReason = () => {
+      if (!reasonModal) return;
+      setData(prev => ({
+        ...prev,
+        [currentMonth]: {
+          ...prev[currentMonth],
+          reasons: { ...prev[currentMonth].reasons, [reasonModal.name]: reasonText },
+        },
+      }));
+      setReasonModal(null);
+      setReasonText('');
+    };
+
+    const addEvent = () => {
+      if (!newEvent.title || !newEvent.amount) return;
+      const amount = parseFloat(newEvent.amount);
+      setEvents(prev => ({
+        ...prev,
+        [currentMonth]: [...(prev[currentMonth] || []), { ...newEvent, amount }],
+      }));
+      setNewEvent({ type: '경조사', title: '', amount: '' });
+    };
+
+    const removeEvent = (idx) => {
+      setEvents(prev => ({
+        ...prev,
+        [currentMonth]: prev[currentMonth].filter((_, i) => i !== idx),
+      }));
+    };
+
+    const copyFromPrev = () => {
+      if (!prevMonth) return;
+      if (!confirm('이번 달 데이터를 전월 계획으로 덮어쓸까요?')) return;
+      setData(prev => ({
+        ...prev,
+        [currentMonth]: {
+          fixed: prevMonth.fixed.map(i => ({ ...i, actual: 0 })),
+          variable: prevMonth.variable.map(i => ({ ...i, actual: 0 })),
+          savings: prevMonth.savings.map(i => ({ ...i, actual: 0 })),
+          reasons: {},
+        },
+      }));
+    };
+
+    const addNewMonth = () => {
+      if (!newMonth || data[newMonth]) return;
+      const months = Object.keys(data).sort();
+      const template = data[months[months.length - 1]];
+      setData(prev => ({
+        ...prev,
+        [newMonth]: {
+          fixed: template.fixed.map(i => ({ ...i, actual: 0 })),
+          variable: template.variable.map(i => ({ ...i, actual: 0 })),
+          savings: template.savings.map(i => ({ ...i, actual: 0 })),
+          reasons: {},
+        },
+      }));
+      setCurrentMonth(newMonth);
+      setNewMonth('');
+      setShowAddMonth(false);
+    };
+
+    const exportData = () => {
+      const blob = new Blob([JSON.stringify({ data, events }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `budget-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    const importData = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (!confirm('현재 데이터를 덮어씁니다. 계속할까요?')) {
+        e.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          const parsed = JSON.parse(evt.target.result);
+          if (parsed.data) setData(parsed.data);
+          if (parsed.events) setEvents(parsed.events);
+          alert('데이터를 불러왔습니다');
+        } catch { alert('파일 형식 오류'); }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    };
+
+    const resetAll = () => {
+      if (!confirm('모든 데이터를 삭제하고 처음부터 다시 시작할까요?\n이 작업은 되돌릴 수 없습니다.\n\n먼저 백업을 받아두세요!')) return;
+      if (!confirm('정말 삭제하시겠어요? 마지막 확인입니다.')) return;
+      localStorage.removeItem(STORAGE_KEY);
+      onReset();
+    };
+
+    const saveCategoryChanges = (newTemplate) => {
+      setData(prev => ({
+        ...prev,
+        [currentMonth]: {
+          ...prev[currentMonth],
+          fixed: newTemplate.fixed.map(i => ({ name: i.name, planned: i.planned, actual: i.actual || 0 })),
+          variable: newTemplate.variable.map(i => ({ name: i.name, planned: i.planned, actual: i.actual || 0 })),
+          savings: newTemplate.savings.map(i => ({ name: i.name, planned: i.planned, actual: i.actual || 0 })),
+        },
+      }));
+      setShowCategoryManager(false);
+    };
+
+    const donutData = [
+      { name: '고정비', value: totals.fixedA, color: '#3b82f6' },
+      { name: '변동비', value: totals.varA, color: '#f59e0b' },
+    ].filter(d => d.value > 0);
+
+    const compareData = [...monthData.variable]
+      .filter(i => i.planned > 0 || i.actual > 0)
+      .sort((a, b) => Math.abs(b.actual - b.planned) - Math.abs(a.actual - a.planned))
+      .slice(0, 10)
+      .map(i => ({ name: i.name, 계획: i.planned, 실제: i.actual }));
+
+    const trendData = Object.keys(data).sort().map(m => {
+      const d = data[m];
+      return {
+        month: m.slice(5) + '월',
+        고정비: sum(d.fixed.map(i => i.actual)),
+        변동비: sum(d.variable.map(i => i.actual)),
+        '저축/투자': sum(d.savings.map(i => i.actual)),
+      };
+    });
+
+    const availableMonths = Object.keys(data).sort();
+    const isEmptyMonth = totals.spendP + totals.savP === 0;
+
+    return (
+      <div className="min-h-screen bg-gray-50 text-gray-900">
+        <header className="bg-white border-b border-gray-200 sticky top-0 z-10">
+          <div className="max-w-7xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center">
+                <Wallet className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold">월별 소비 대시보드</h1>
+                <p className="text-xs text-gray-500 flex items-center gap-1">
+                  계획 · 점검 · 리뷰
+                  {savedFlash && <span className="text-emerald-600 ml-1">✓ 저장됨</span>}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <select value={currentMonth} onChange={(e) => setCurrentMonth(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white">
+                {availableMonths.map(m => <option key={m} value={m}>{m.replace('-', '년 ')}월</option>)}
+              </select>
+              <button onClick={() => setShowAddMonth(true)} className="p-2 border border-gray-300 rounded-lg hover:bg-gray-50" title="새 월 추가">
+                <Plus className="w-4 h-4" />
+              </button>
+              <button onClick={() => setShowCategoryManager(true)} className="p-2 border border-gray-300 rounded-lg hover:bg-gray-50" title="카테고리 관리">
+                <Edit className="w-4 h-4" />
+              </button>
+              <button onClick={() => setShowSettings(true)} className="p-2 border border-gray-300 rounded-lg hover:bg-gray-50" title="설정">
+                <Settings className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <div className="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto">
+            {[
+              { id: 'overview', label: '개요' },
+              { id: 'category', label: '카테고리' },
+              { id: 'trend', label: '월별 비교' },
+              { id: 'plan', label: '계획 수립' },
+            ].map(tab => (
+              <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition whitespace-nowrap ${
+                  activeTab === tab.id ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-600 hover:text-gray-900'
+                }`}>
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        <main className="max-w-7xl mx-auto px-4 py-6">
+          {/* 빈 상태 안내 */}
+          {isEmptyMonth && activeTab === 'overview' && (
+            <div className="bg-blue-50 border border-blue-200 rounded-xl p-6 text-center mb-6">
+              <Target className="w-12 h-12 text-blue-600 mx-auto mb-3" />
+              <h3 className="font-semibold text-blue-900 mb-1">이번 달 예산을 세워보세요</h3>
+              <p className="text-sm text-blue-700 mb-4">카테고리별 예산을 입력하면 대시보드가 활성화됩니다</p>
+              <button onClick={() => setActiveTab('plan')}
+                className="px-5 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700">
+                계획 수립하러 가기 →
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'overview' && !isEmptyMonth && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+                <div className="bg-white rounded-xl p-4 border border-gray-200">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs text-gray-500">지출 예산</span>
+                    <Target className="w-4 h-4 text-gray-400" />
+                  </div>
+                  <div className="text-2xl font-bold">{fmtWon(totals.spendP)}</div>
+                  <div className="text-xs text-gray-500 mt-1">고정비 + 변동비</div>
+                </div>
+                <div className="bg-white rounded-xl p-4 border border-gray-200">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs text-gray-500">실제 지출</span>
+                    <CircleDollarSign className="w-4 h-4 text-gray-400" />
+                  </div>
+                  <div className="text-2xl font-bold">{fmtWon(totals.spendA)}</div>
+                  {prevTotalActual > 0 && (
+                    <div className={`text-xs mt-1 flex items-center gap-1 ${totalChangePct > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                      {totalChangePct > 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                      전월 대비 {fmtPct(Math.abs(totalChangePct))}
+                    </div>
+                  )}
+                </div>
+                <div className="bg-white rounded-xl p-4 border border-gray-200">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs text-gray-500">지출 소진율</span>
+                    <div className={`w-2 h-2 rounded-full ${
+                      totals.spendA > totals.spendP ? 'bg-red-500' :
+                      totals.spendA > totals.spendP * 0.8 ? 'bg-amber-500' : 'bg-emerald-500'
+                    }`} />
+                  </div>
+                  <div className={`text-2xl font-bold ${totals.spendA > totals.spendP ? 'text-red-600' : 'text-gray-900'}`}>
+                    {fmtPct(totals.spendP > 0 ? totals.spendA / totals.spendP * 100 : 0)}
+                  </div>
+                  <div className="w-full bg-gray-100 rounded-full h-1.5 mt-2 overflow-hidden">
+                    <div className={`h-full rounded-full ${
+                        totals.spendA > totals.spendP ? 'bg-red-500' :
+                        totals.spendA > totals.spendP * 0.8 ? 'bg-amber-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${Math.min(100, totals.spendP > 0 ? totals.spendA / totals.spendP * 100 : 0)}%` }} />
+                  </div>
+                </div>
+                <div className="bg-white rounded-xl p-4 border border-gray-200">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs text-gray-500">저축 달성률</span>
+                    <PiggyBank className="w-4 h-4 text-gray-400" />
+                  </div>
+                  <div className={`text-2xl font-bold ${
+                    totals.savP > 0 && totals.savA >= totals.savP ? 'text-emerald-600' :
+                    totals.savP > 0 && totals.savA >= totals.savP * 0.8 ? 'text-amber-600' :
+                    totals.savP > 0 ? 'text-red-600' : 'text-gray-900'
+                  }`}>
+                    {fmtPct(totals.savP > 0 ? totals.savA / totals.savP * 100 : 0)}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-1">{fmtWon(totals.savA)} / {fmtWon(totals.savP)}</div>
+                </div>
+                <div className="bg-white rounded-xl p-4 border border-gray-200">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs text-gray-500">지출 잔액</span>
+                    <Wallet className="w-4 h-4 text-gray-400" />
+                  </div>
+                  <div className={`text-2xl font-bold ${totals.spendP - totals.spendA < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                    {fmtWon(totals.spendP - totals.spendA)}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-1">예산 - 실제</div>
+                </div>
+              </div>
+
+              {overCategories.length > 0 && (
+                <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <AlertTriangle className="w-5 h-5 text-red-600" />
+                    <h3 className="font-semibold text-red-900">지출 초과 경고 — {overCategories.length}개 카테고리</h3>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {overCategories.map((cat) => (
+                      <button key={cat.name}
+                        onClick={() => { setReasonModal(cat); setReasonText(monthData.reasons[cat.name] || ''); }}
+                        className="bg-white border border-red-200 rounded-lg p-3 text-left hover:border-red-400 transition">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-medium text-sm">{cat.name}</span>
+                          {cat.hasReason ? <Check className="w-4 h-4 text-emerald-600" /> : <MessageSquare className="w-4 h-4 text-red-500" />}
+                        </div>
+                        <div className="text-xs text-gray-600">
+                          <span className="text-red-600 font-semibold">+{fmtWon(cat.overAmount)}</span>
+                          <span className="text-gray-400 mx-1">·</span>
+                          <span>{cat.planned === 0 ? '신규 발생' : `+${fmtPct(cat.overPct)}`}</span>
+                        </div>
+                        {cat.hasReason && <div className="text-xs text-gray-500 mt-1 truncate">"{monthData.reasons[cat.name]}"</div>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {underSavings.length > 0 && (
+                <div className="bg-orange-50 border border-orange-200 rounded-xl p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <PiggyBank className="w-5 h-5 text-orange-600" />
+                    <h3 className="font-semibold text-orange-900">저축/투자 미달 — {underSavings.length}개 항목</h3>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {underSavings.map((cat) => (
+                      <button key={cat.name}
+                        onClick={() => { setReasonModal({ ...cat, isSavings: true }); setReasonText(monthData.reasons[cat.name] || ''); }}
+                        className="bg-white border border-orange-200 rounded-lg p-3 text-left hover:border-orange-400 transition">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-medium text-sm">{cat.name}</span>
+                          {cat.hasReason ? <Check className="w-4 h-4 text-emerald-600" /> : <MessageSquare className="w-4 h-4 text-orange-500" />}
+                        </div>
+                        <div className="text-xs text-gray-600">
+                          <span className="text-orange-600 font-semibold">-{fmtWon(cat.underAmount)}</span>
+                          <span className="text-gray-400 mx-1">·</span>
+                          <span>달성 {fmtPct(cat.achievedPct)}</span>
+                        </div>
+                        {cat.hasReason && <div className="text-xs text-gray-500 mt-1 truncate">"{monthData.reasons[cat.name]}"</div>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className="bg-white rounded-xl p-4 border border-gray-200">
+                  <h3 className="font-semibold text-sm mb-3">지출 구성</h3>
+                  {donutData.length > 0 ? (
+                    <>
+                      <ResponsiveContainer width="100%" height={220}>
+                        <PieChart>
+                          <Pie data={donutData} cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={2} dataKey="value">
+                            {donutData.map((entry, i) => <Cell key={i} fill={entry.color} />)}
+                          </Pie>
+                          <Tooltip formatter={(v) => fmtWon(v)} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div className="space-y-1.5 mt-2">
+                        {donutData.map(d => (
+                          <div key={d.name} className="flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-2">
+                              <div className="w-2.5 h-2.5 rounded" style={{ background: d.color }} />
+                              <span>{d.name}</span>
+                            </div>
+                            <span className="font-semibold">{fmtWon(d.value)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-center py-12 text-sm text-gray-400">아직 지출이 없습니다</div>
+                  )}
+                </div>
+
+                <div className="lg:col-span-2 bg-white rounded-xl p-4 border border-gray-200">
+                  <h3 className="font-semibold text-sm mb-3">변동비 계획 vs 실제 (차이 큰 순)</h3>
+                  {compareData.length > 0 ? (
+                    <ResponsiveContainer width="100%" height={300}>
+                      <BarChart data={compareData} layout="vertical" margin={{ left: 10, right: 20 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                        <XAxis type="number" tick={{ fontSize: 11 }} />
+                        <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={80} />
+                        <Tooltip formatter={(v) => fmtWon(v)} />
+                        <Legend />
+                        <Bar dataKey="계획" fill="#93c5fd" radius={[0, 4, 4, 0]} />
+                        <Bar dataKey="실제" fill="#3b82f6" radius={[0, 4, 4, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="text-center py-20 text-sm text-gray-400">변동비 데이터가 없습니다</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'category' && (
+            <div className="space-y-4">
+              {[
+                { key: 'fixed', label: '고정비' },
+                { key: 'variable', label: '변동비' },
+                { key: 'savings', label: '저축/투자' },
+              ].map(group => {
+                const isSavings = group.key === 'savings';
+                const items = monthData[group.key];
+                if (items.length === 0) return null;
+                return (
+                  <div key={group.key} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-semibold">{group.label}</h3>
+                        {isSavings && <span className="text-xs text-gray-500 bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full">목표 이상이 좋아요</span>}
+                      </div>
+                      <span className="text-sm text-gray-500">
+                        {fmtWon(sum(items.map(i => i.actual)))} / {fmtWon(sum(items.map(i => i.planned)))}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-gray-100">
+                      {items.map(item => {
+                        const status = isSavings ? getSavingsStatus(item.actual, item.planned) : getStatus(item.actual, item.planned);
+                        const ratio = item.planned > 0 ? item.actual / item.planned : (item.actual > 0 ? 1.5 : 0);
+                        const pct = Math.min(100, ratio * 100);
+                        const hasReason = !!monthData.reasons[item.name];
+                        const cellKey = `${group.key}-${item.name}`;
+                        const barColor = isSavings ? savingsColor[status] : statusColor[status];
+                        const textColor = isSavings ? savingsText[status] : statusText[status];
+                        const needsReason = isSavings ? status === 'under' : status === 'over';
+                        const reasonLabel = isSavings ? '미달 사유' : '초과 사유';
+                        return (
+                          <div key={item.name} className="px-4 py-3 hover:bg-gray-50">
+                            <div className="flex items-center justify-between mb-1.5 gap-2">
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <span className="font-medium text-sm truncate">{item.name}</span>
+                                {needsReason && (
+                                  <button onClick={() => { setReasonModal({ ...item, group: group.label, isSavings }); setReasonText(monthData.reasons[item.name] || ''); }}
+                                    className={`flex-shrink-0 text-xs px-2 py-0.5 rounded-full ${
+                                      hasReason ? 'bg-emerald-100 text-emerald-700' :
+                                      isSavings ? 'bg-orange-100 text-orange-700 animate-pulse-ring' : 'bg-red-100 text-red-700 animate-pulse-ring'
+                                    }`}>
+                                    {hasReason ? `✓ ${reasonLabel}` : `! ${reasonLabel} 입력`}
+                                  </button>
+                                )}
+                                {isSavings && status === 'achieved' && ratio > 1 && (
+                                  <span className="flex-shrink-0 text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">🎉 초과 달성</span>
+                                )}
+                              </div>
+                              <div className={`text-sm font-semibold flex-shrink-0 ${textColor}`}>
+                                {fmtPct(ratio * 100)}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <div className="flex-1 bg-gray-100 rounded-full h-2 overflow-hidden relative">
+                                <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+                                {ratio > 1 && !isSavings && (
+                                  <div className="absolute top-0 h-full bg-red-700 opacity-40" style={{ left: '100%', width: `${Math.min(50, (ratio - 1) * 100)}%` }} />
+                                )}
+                                {ratio > 1 && isSavings && (
+                                  <div className="absolute top-0 h-full bg-emerald-700 opacity-40" style={{ left: '100%', width: `${Math.min(50, (ratio - 1) * 100)}%` }} />
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 text-xs flex-shrink-0">
+                                {editingCell === `${cellKey}-actual` ? (
+                                  <input type="number" step="0.1" value={editValue}
+                                    onChange={(e) => setEditValue(e.target.value)}
+                                    onBlur={() => { updateActual(group.key, item.name, editValue); setEditingCell(null); }}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') { updateActual(group.key, item.name, editValue); setEditingCell(null); } }}
+                                    autoFocus className="w-16 px-1.5 py-0.5 border border-blue-400 rounded text-right" />
+                                ) : (
+                                  <button onClick={() => { setEditingCell(`${cellKey}-actual`); setEditValue(String(item.actual)); }}
+                                    className="font-semibold hover:bg-blue-50 px-1.5 py-0.5 rounded">
+                                    {item.actual.toFixed(1)}
+                                  </button>
+                                )}
+                                <span className="text-gray-400">/</span>
+                                <span className="text-gray-500 w-10 text-right">{item.planned.toFixed(1)}</span>
+                              </div>
+                            </div>
+                            {hasReason && (
+                              <div className="mt-2 text-xs text-gray-600 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                                💬 {monthData.reasons[item.name]}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+              {monthData.fixed.length + monthData.variable.length + monthData.savings.length === 0 && (
+                <div className="bg-white rounded-xl p-8 text-center border border-gray-200">
+                  <p className="text-sm text-gray-500 mb-4">등록된 카테고리가 없습니다</p>
+                  <button onClick={() => setShowCategoryManager(true)}
+                    className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700">
+                    카테고리 추가
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'trend' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-xl p-4 border border-gray-200">
+                <h3 className="font-semibold text-sm mb-3">월별 지출 추이</h3>
+                {trendData.length > 0 ? (
+                  <ResponsiveContainer width="100%" height={300}>
+                    <LineChart data={trendData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                      <XAxis dataKey="month" tick={{ fontSize: 12 }} />
+                      <YAxis tick={{ fontSize: 12 }} />
+                      <Tooltip formatter={(v) => fmtWon(v)} />
+                      <Legend />
+                      <Line type="monotone" dataKey="고정비" stroke="#3b82f6" strokeWidth={2} />
+                      <Line type="monotone" dataKey="변동비" stroke="#f59e0b" strokeWidth={2} />
+                      <Line type="monotone" dataKey="저축/투자" stroke="#10b981" strokeWidth={2} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="text-center py-20 text-sm text-gray-400">데이터가 쌓이면 추이가 표시됩니다</div>
+                )}
+              </div>
+
+              <div className="bg-white rounded-xl p-4 border border-gray-200">
+                <h3 className="font-semibold text-sm mb-3">이벤트성 지출 내역</h3>
+                {monthEvents.length > 0 ? (
+                  <div className="space-y-2">
+                    {monthEvents.map((ev, i) => (
+                      <div key={i} className="flex items-center justify-between py-2 border-b border-gray-100 last:border-0">
+                        <div className="flex items-center gap-3">
+                          <span className="text-xs px-2 py-1 rounded-full bg-blue-50 text-blue-700 font-medium">{ev.type}</span>
+                          <span className="text-sm">{ev.title}</span>
+                        </div>
+                        <span className="text-sm font-semibold">{fmtWon(ev.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="text-sm text-gray-500 text-center py-4">등록된 이벤트가 없습니다</p>}
+              </div>
+
+              <div className="bg-white rounded-xl p-4 border border-gray-200">
+                <h3 className="font-semibold text-sm mb-3">사유 기록</h3>
+                {Object.entries(monthData.reasons).length > 0 ? (
+                  <div className="space-y-2">
+                    {Object.entries(monthData.reasons).map(([name, reason]) => (
+                      <div key={name} className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                        <div className="font-medium text-sm mb-1">{name}</div>
+                        <div className="text-sm text-gray-700">{reason}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="text-sm text-gray-500 text-center py-4">이번 달 기록된 사유가 없습니다</p>}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'plan' && (
+            <div className="space-y-4">
+              {prevMonth && (
+                <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between flex-wrap gap-3">
+                  <div>
+                    <h3 className="font-semibold text-sm mb-1">빠른 시작</h3>
+                    <p className="text-xs text-gray-600">전월 계획을 복사해서 시작하세요</p>
+                  </div>
+                  <button onClick={copyFromPrev}
+                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700">
+                    <Copy className="w-4 h-4" /> 전월 복사
+                  </button>
+                </div>
+              )}
+
+              <div className="bg-white rounded-xl p-4 border border-gray-200">
+                <div className="flex items-center gap-2 mb-3">
+                  <CalendarIcon className="w-4 h-4 text-gray-600" />
+                  <h3 className="font-semibold text-sm">이벤트 체크리스트</h3>
+                </div>
+                <p className="text-xs text-gray-500 mb-3">이번 달 예정된 경조사, 여행, 큰 지출을 미리 기록해두세요</p>
+
+                <div className="space-y-2 mb-3">
+                  {monthEvents.map((ev, i) => (
+                    <div key={i} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-white border border-gray-200 flex-shrink-0">{ev.type}</span>
+                        <span className="text-sm truncate">{ev.title}</span>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <span className="text-sm font-semibold">{fmtWon(ev.amount)}</span>
+                        <button onClick={() => removeEvent(i)} className="text-gray-400 hover:text-red-500 p-1">
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select value={newEvent.type} onChange={(e) => setNewEvent({ ...newEvent, type: e.target.value })}
+                    className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                    <option>경조사</option><option>여행</option><option>쇼핑</option><option>선물</option><option>기타</option>
+                  </select>
+                  <input type="text" placeholder="이벤트 내용" value={newEvent.title}
+                    onChange={(e) => setNewEvent({ ...newEvent, title: e.target.value })}
+                    onKeyDown={(e) => e.key === 'Enter' && addEvent()}
+                    className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm" />
+                  <input type="number" placeholder="금액(만원)" value={newEvent.amount}
+                    onChange={(e) => setNewEvent({ ...newEvent, amount: e.target.value })}
+                    onKeyDown={(e) => e.key === 'Enter' && addEvent()}
+                    className="w-full sm:w-28 px-3 py-2 border border-gray-300 rounded-lg text-sm" />
+                  <button onClick={addEvent}
+                    className="flex items-center justify-center gap-1 px-4 py-2 bg-gray-900 text-white rounded-lg text-sm font-medium hover:bg-gray-800">
+                    <Plus className="w-4 h-4" /> 추가
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
+                  <div>
+                    <h3 className="font-semibold text-sm">카테고리별 계획 조정</h3>
+                    <p className="text-xs text-gray-500 mt-0.5">금액을 클릭하여 바로 수정</p>
+                  </div>
+                  <button onClick={() => setShowCategoryManager(true)}
+                    className="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                    <Edit className="w-3 h-3" /> 카테고리 편집
+                  </button>
+                </div>
+                <div className="divide-y divide-gray-100 max-h-96 overflow-y-auto">
+                  {['fixed', 'variable', 'savings'].map(group => {
+                    if (monthData[group].length === 0) return null;
+                    return (
+                      <div key={group}>
+                        <div className="px-4 py-2 bg-gray-50 text-xs font-semibold text-gray-600 uppercase">
+                          {group === 'fixed' ? '고정비' : group === 'variable' ? '변동비' : '저축/투자'}
+                        </div>
+                        {monthData[group].map(item => (
+                          <div key={item.name} className="px-4 py-2.5 flex items-center justify-between hover:bg-gray-50">
+                            <span className="text-sm">{item.name}</span>
+                            <div className="flex items-center gap-2">
+                              {editingCell === `plan-${group}-${item.name}` ? (
+                                <input type="number" step="0.1" value={editValue}
+                                  onChange={(e) => setEditValue(e.target.value)}
+                                  onBlur={() => { updatePlanned(group, item.name, editValue); setEditingCell(null); }}
+                                  onKeyDown={(e) => { if (e.key === 'Enter') { updatePlanned(group, item.name, editValue); setEditingCell(null); } }}
+                                  autoFocus className="w-20 px-2 py-1 border border-blue-400 rounded text-right text-sm" />
+                              ) : (
+                                <button onClick={() => { setEditingCell(`plan-${group}-${item.name}`); setEditValue(String(item.planned)); }}
+                                  className="text-sm font-semibold hover:bg-blue-50 px-2 py-1 rounded">
+                                  {item.planned.toFixed(1)}만
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="px-4 py-3 bg-gray-50 border-t border-gray-200 flex justify-between text-sm">
+                  <span className="text-gray-600">총 계획 금액</span>
+                  <span className="font-bold">{fmtWon(totals.spendP + totals.savP)}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* 사유 입력 모달 */}
+        {reasonModal && (
+          <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-xl w-full max-w-md">
+              <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+                <h3 className="font-semibold">{reasonModal.isSavings ? '저축/투자 미달' : '지출 초과'} 사유</h3>
+                <button onClick={() => setReasonModal(null)} className="text-gray-400 hover:text-gray-600">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3">
+                <div className={`flex items-center justify-between p-3 rounded-lg ${reasonModal.isSavings ? 'bg-orange-50' : 'bg-red-50'}`}>
+                  <div>
+                    <div className="font-medium text-sm">{reasonModal.name}</div>
+                    <div className="text-xs text-gray-600 mt-0.5">
+                      계획 {fmtWon(reasonModal.planned)} → 실제 {fmtWon(reasonModal.actual)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs text-gray-500">{reasonModal.isSavings ? '미달' : '초과'}</div>
+                    <div className={`font-bold ${reasonModal.isSavings ? 'text-orange-600' : 'text-red-600'}`}>
+                      {reasonModal.isSavings
+                        ? `-${fmtWon(reasonModal.planned - reasonModal.actual)}`
+                        : `+${fmtWon(reasonModal.actual - reasonModal.planned)}`}
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-sm font-medium mb-1 block">
+                    {reasonModal.isSavings ? '왜 계획보다 적게 저축/투자했나요?' : '왜 초과했나요?'}
+                  </label>
+                  <textarea value={reasonText} onChange={(e) => setReasonText(e.target.value)}
+                    rows={3}
+                    placeholder={reasonModal.isSavings ? "예: 이벤트성 지출이 많아 여력 부족" : "예: 갑작스러운 건강검진"}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none" />
+                </div>
+              </div>
+              <div className="p-4 border-t border-gray-200 flex gap-2 justify-end">
+                <button onClick={() => setReasonModal(null)} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">취소</button>
+                <button onClick={saveReason} className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium">저장</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 새 월 추가 모달 */}
+        {showAddMonth && (
+          <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-xl w-full max-w-sm">
+              <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+                <h3 className="font-semibold">새 월 추가</h3>
+                <button onClick={() => setShowAddMonth(false)} className="text-gray-400 hover:text-gray-600">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3">
+                <p className="text-xs text-gray-500">최근 월의 계획을 템플릿으로 복사합니다</p>
+                <input type="month" value={newMonth} onChange={(e) => setNewMonth(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm" />
+              </div>
+              <div className="p-4 border-t border-gray-200 flex gap-2 justify-end">
+                <button onClick={() => setShowAddMonth(false)} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">취소</button>
+                <button onClick={addNewMonth} disabled={!newMonth || !!data[newMonth]}
+                  className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:bg-gray-300">추가</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 카테고리 관리 모달 */}
+        {showCategoryManager && (
+          <CategoryManager
+            monthData={monthData}
+            currentMonth={currentMonth}
+            onClose={() => setShowCategoryManager(false)}
+            onSave={saveCategoryChanges}
+          />
+        )}
+
+        {/* 설정 모달 */}
+        {showSettings && (
+          <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-xl w-full max-w-md">
+              <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+                <h3 className="font-semibold">설정</h3>
+                <button onClick={() => setShowSettings(false)} className="text-gray-400 hover:text-gray-600">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-4 space-y-2">
+                <button onClick={() => { exportData(); setShowSettings(false); }}
+                  className="w-full flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 text-left">
+                  <Download className="w-5 h-5 text-gray-600" />
+                  <div>
+                    <div className="font-medium text-sm">백업 다운로드</div>
+                    <div className="text-xs text-gray-500">JSON 파일로 데이터 저장</div>
+                  </div>
+                </button>
+                <label className="w-full flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 text-left cursor-pointer">
+                  <input type="file" accept=".json" onChange={(e) => { importData(e); setShowSettings(false); }} className="hidden" />
+                  <Upload className="w-5 h-5 text-gray-600" />
+                  <div>
+                    <div className="font-medium text-sm">백업 복원</div>
+                    <div className="text-xs text-gray-500">JSON 파일에서 데이터 불러오기</div>
+                  </div>
+                </label>
+                <button onClick={() => { setShowCategoryManager(true); setShowSettings(false); }}
+                  className="w-full flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 text-left">
+                  <Edit className="w-5 h-5 text-gray-600" />
+                  <div>
+                    <div className="font-medium text-sm">카테고리 관리</div>
+                    <div className="text-xs text-gray-500">카테고리 추가/삭제/수정</div>
+                  </div>
+                </button>
+                <hr className="my-2" />
+                <button onClick={() => { resetAll(); setShowSettings(false); }}
+                  className="w-full flex items-center gap-3 p-3 border border-red-200 rounded-lg hover:bg-red-50 text-left">
+                  <Trash className="w-5 h-5 text-red-600" />
+                  <div>
+                    <div className="font-medium text-sm text-red-700">모든 데이터 초기화</div>
+                    <div className="text-xs text-red-500">처음부터 다시 시작 (복구 불가)</div>
+                  </div>
+                </button>
+              </div>
+              <div className="p-4 border-t border-gray-200 bg-gray-50 rounded-b-xl">
+                <p className="text-xs text-gray-500 text-center">
+                  💾 데이터는 이 기기의 브라우저에만 저장됩니다<br/>
+                  정기적으로 백업을 받아두시는 것을 권장합니다
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ====== 루트 컴포넌트 ======
+  function App() {
+    const [state, setState] = useState(() => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed.onboarded && parsed.data) {
+            return { onboarded: true, data: parsed.data, events: parsed.events || {}, currentMonth: parsed.currentMonth || getCurrentMonth() };
+          }
+        }
+      } catch (e) { console.error(e); }
+      return { onboarded: false };
+    });
+
+    const handleOnboardComplete = (newState) => {
+      setState({ onboarded: true, ...newState });
+    };
+
+    const handleReset = () => {
+      setState({ onboarded: false });
+    };
+
+    if (!state.onboarded) {
+      return <Onboarding onComplete={handleOnboardComplete} />;
+    }
+
+    return <Dashboard initialState={state} onReset={handleReset} />;
+  }
+
+  const root = ReactDOM.createRoot(document.getElementById('root'));
+  root.render(<App />);
+} catch (err) {
+  document.getElementById('root').innerHTML =
+    '<div id="error-box"><strong>⚠️ 렌더링 오류</strong>\n\n' + (err.message || String(err)) + '\n\n' + (err.stack || '') + '</div>';
+}
+</script>
+</body>
+</html>
